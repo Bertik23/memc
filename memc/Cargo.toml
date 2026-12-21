@@ -1,0 +1,7 @@
+[package]
+name = "memc"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+memc-lldb = { path = "../memc-lldb" }

@@ -1,0 +1,3 @@
+-I/usr/include
+-Imemc-alloc/include
+-Imemc-lldb/cpp
