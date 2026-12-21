@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use memc::{ALLOC_LIB_PATH, SAMPLE_TARGET_PATH};
+use memc::{ALLOC_LIB_PATH, LINKED_LIST_TARGET_PATH, SAMPLE_TARGET_PATH};
 use memc_lldb::{Debugger, LaunchOptions};
 
 #[test]
@@ -13,17 +13,53 @@ fn native_artifacts_are_built() {
         Path::new(SAMPLE_TARGET_PATH).exists(),
         "expected sample_target at {SAMPLE_TARGET_PATH}"
     );
+    assert!(
+        Path::new(LINKED_LIST_TARGET_PATH).exists(),
+        "expected linked_list_target at {LINKED_LIST_TARGET_PATH}"
+    );
 }
 
 #[test]
 fn launches_sample_target_with_preload() {
-    let mut debugger = Debugger::new().expect("failed to initialize LLDB debugger");
-    let options = LaunchOptions::new(SAMPLE_TARGET_PATH).with_ld_preload(ALLOC_LIB_PATH);
+    let mut debugger =
+        Debugger::new().expect("failed to initialize LLDB debugger");
+    let options =
+        LaunchOptions::new(SAMPLE_TARGET_PATH).with_ld_preload(ALLOC_LIB_PATH);
 
-    let outcome = debugger
-        .launch_and_wait(&options)
+    let process = debugger
+        .launch(&options)
         .expect("failed to launch sample_target under LLDB");
 
-    assert!(outcome.pid > 0, "expected valid inferior PID");
-    assert_eq!(outcome.exit_status, 0, "expected sample_target to exit 0");
+    assert!(process.pid() > 0, "expected valid inferior PID");
+    assert_eq!(process.exit_status(), 0, "expected sample_target to exit 0");
+}
+
+#[test]
+fn snapshots_linked_list_at_breakpoint() {
+    let mut debugger =
+        Debugger::new().expect("failed to initialize LLDB debugger");
+    let options = LaunchOptions::new(LINKED_LIST_TARGET_PATH)
+        .with_ld_preload(ALLOC_LIB_PATH);
+
+    let process = debugger
+        .launch(&options)
+        .expect("failed to launch linked_list_target under LLDB");
+
+    let snapshot = process
+        .memory_snapshot()
+        .expect("failed to capture memory snapshot");
+
+    assert!(
+        snapshot.frames.iter().any(|f| f.function == "inspect_list"),
+        "expected inspect_list frame in snapshot"
+    );
+    assert!(
+        snapshot.frames.iter().any(|f| f.function == "main"),
+        "expected main frame in snapshot"
+    );
+    assert_eq!(
+        snapshot.globals.len(),
+        5,
+        "expected 5 reachable heap Node pointees (3 list + 2 cycle)"
+    );
 }

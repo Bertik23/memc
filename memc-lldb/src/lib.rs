@@ -1,9 +1,12 @@
 mod bridge;
+pub mod memory;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use cxx::UniquePtr;
+
+use crate::bridge::ffi;
 
 /// Error returned by LLDB operations.
 #[derive(Debug)]
@@ -68,6 +71,47 @@ pub struct LaunchOutcome {
     pub exit_status: i32,
 }
 
+pub struct DebuggingProcess {
+    inner: UniquePtr<bridge::ffi::DebuggingProcess>,
+}
+
+impl DebuggingProcess {
+    pub fn pid(&self) -> u64 {
+        self.inner.pid()
+    }
+
+    pub fn exit_status(&self) -> i32 {
+        self.inner.exit_status()
+    }
+
+    pub fn read_memory(
+        &self,
+        address: u64,
+        size: usize,
+    ) -> Result<Vec<u8>, LldbError> {
+        Ok(self.inner.read_memory(address, size)?)
+    }
+
+    pub fn stack_frames(&self) -> Result<Vec<memory::StackFrame>, LldbError> {
+        let raw_frames = self.inner.stack_frames()?;
+        Ok(raw_frames.into_iter().map(Into::into).collect())
+    }
+
+    pub fn memory_snapshot(&self) -> Result<memory::MemorySnapshot, LldbError> {
+        let raw_snapshot = self.inner.memory_snapshot()?;
+        Ok(raw_snapshot.into())
+    }
+}
+
+impl fmt::Debug for DebuggingProcess {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DebuggingProcess")
+            .field("pid", &self.pid())
+            .field("exit_status", &self.exit_status())
+            .finish()
+    }
+}
+
 /// Safe Rust wrapper around an `lldb::SBDebugger` session.
 pub struct Debugger {
     session: UniquePtr<bridge::ffi::DebugSession>,
@@ -79,7 +123,10 @@ impl Debugger {
         Ok(Self { session })
     }
 
-    pub fn launch_and_wait(&mut self, options: &LaunchOptions) -> Result<LaunchOutcome, LldbError> {
+    pub fn launch(
+        &mut self,
+        options: &LaunchOptions,
+    ) -> Result<DebuggingProcess, LldbError> {
         let exe = path_to_str(&options.executable, "executable path")?;
         let ld_preload = match &options.ld_preload {
             Some(path) => path_to_str(path, "LD_PRELOAD path")?,
@@ -89,12 +136,9 @@ impl Debugger {
         let result =
             self.session
                 .pin_mut()
-                .launch_and_wait(exe, &options.args, ld_preload)?;
+                .launch(exe, &options.args, ld_preload)?;
 
-        Ok(LaunchOutcome {
-            pid: result.pid,
-            exit_status: result.exit_status,
-        })
+        Ok(DebuggingProcess { inner: result })
     }
 }
 
@@ -104,8 +148,12 @@ pub fn lldb_version() -> String {
 }
 
 fn path_to_str<'a>(path: &'a Path, label: &str) -> Result<&'a str, LldbError> {
-    path.to_str()
-        .ok_or_else(|| LldbError::new(format!("{label} is not valid UTF-8: {}", path.display())))
+    path.to_str().ok_or_else(|| {
+        LldbError::new(format!(
+            "{label} is not valid UTF-8: {}",
+            path.display()
+        ))
+    })
 }
 
 #[cfg(test)]
@@ -115,7 +163,10 @@ mod tests {
     #[test]
     fn reports_non_empty_lldb_version() {
         let version = lldb_version();
-        assert!(!version.trim().is_empty(), "expected non-empty LLDB version");
+        assert!(
+            !version.trim().is_empty(),
+            "expected non-empty LLDB version"
+        );
     }
 
     #[test]
@@ -123,7 +174,7 @@ mod tests {
         let mut dbg = Debugger::new().expect("failed to create Debugger");
         let opts = LaunchOptions::new("/nonexistent/memc_missing_target");
         let err = dbg
-            .launch_and_wait(&opts)
+            .launch(&opts)
             .expect_err("expected error for nonexistent target");
         assert!(!err.to_string().is_empty());
     }

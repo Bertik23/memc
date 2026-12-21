@@ -2,7 +2,7 @@ use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use memc::{ALLOC_LIB_PATH, SAMPLE_TARGET_PATH};
+use memc::{ALLOC_LIB_PATH, LINKED_LIST_TARGET_PATH, SAMPLE_TARGET_PATH};
 use memc_lldb::{Debugger, LaunchOptions};
 
 fn print_usage() {
@@ -10,6 +10,7 @@ fn print_usage() {
         "Usage:\n  \
          memc --version\n  \
          memc --sample\n  \
+         memc --linked-list\n  \
          memc [--preload <path.so>] <target-binary> [args...]"
     );
 }
@@ -43,10 +44,14 @@ fn run() -> Result<(), String> {
                 target = Some(PathBuf::from(SAMPLE_TARGET_PATH));
                 preload = Some(PathBuf::from(ALLOC_LIB_PATH));
             }
+            "--linked-list" => {
+                target = Some(PathBuf::from(LINKED_LIST_TARGET_PATH));
+                preload = Some(PathBuf::from(ALLOC_LIB_PATH));
+            }
             "--preload" => {
-                let path = args
-                    .next()
-                    .ok_or_else(|| "--preload requires a path to a shared library".to_string())?;
+                let path = args.next().ok_or_else(|| {
+                    "--preload requires a path to a shared library".to_string()
+                })?;
                 preload = Some(PathBuf::from(path));
             }
             _ if arg.starts_with('-') => {
@@ -69,13 +74,14 @@ fn run() -> Result<(), String> {
     }
 
     let mut debugger = Debugger::new().map_err(|err| err.to_string())?;
-    let outcome = debugger
-        .launch_and_wait(&options)
-        .map_err(|err| err.to_string())?;
+    let outcome = debugger.launch(&options).map_err(|err| err.to_string())?;
+
+    dbg!(outcome.memory_snapshot());
 
     println!(
         "Process {} exited with status {}",
-        outcome.pid, outcome.exit_status
+        outcome.pid(),
+        outcome.exit_status()
     );
     Ok(())
 }
