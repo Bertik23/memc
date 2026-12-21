@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+# Collect staged files (Added, Copied, Modified, Renamed)
+mapfile -d '' -t staged_files < <(git diff --cached --name-only -z --diff-filter=ACMR)
+
+if [[ ${#staged_files[@]} -eq 0 ]]; then
+    exit 0
+fi
+
+rust_files=()
+c_files=()
+
+for file in "${staged_files[@]}"; do
+    case "$file" in
+        *.rs)
+            rust_files+=("$file")
+            ;;
+        *.c|*.h|*.cpp|*.hpp|*.cc|*.hh|*.cxx|*.hxx)
+            c_files+=("$file")
+            ;;
+    esac
+done
+
+if [[ ${#rust_files[@]} -eq 0 && ${#c_files[@]} -eq 0 ]]; then
+    exit 0
+fi
+
+# Prevent silently staging unstaged WIP hunks when auto-reformatting.
+partially_staged=()
+for file in "${rust_files[@]}" "${c_files[@]}"; do
+    if ! git diff --quiet -- "$file"; then
+        partially_staged+=("$file")
+    fi
+done
+
+if [[ ${#partially_staged[@]} -gt 0 ]]; then
+    echo "pre-commit: refusing to auto-format partially staged files:" >&2
+    printf '  %s\n' "${partially_staged[@]}" >&2
+    echo "Please stage all changes (or stash unstaged hunks) before committing." >&2
+    exit 1
+fi
+
+if [[ ${#rust_files[@]} -gt 0 ]]; then
+    if ! command -v rustfmt >/dev/null 2>&1; then
+        echo "pre-commit: rustfmt not found in PATH" >&2
+        exit 1
+    fi
+    rustfmt --edition 2024 "${rust_files[@]}"
+    git add -- "${rust_files[@]}"
+fi
+
+if [[ ${#c_files[@]} -gt 0 ]]; then
+    if ! command -v clang-format >/dev/null 2>&1; then
+        echo "pre-commit: clang-format not found in PATH" >&2
+        exit 1
+    fi
+
+    if [[ -f "$repo_root/.clang-format" ]]; then
+        clang_style="file"
+    elif [[ -f "$HOME/.clang-format" ]]; then
+        clang_style="file:$HOME/.clang-format"
+    else
+        clang_style="file"
+    fi
+
+    clang-format -i --style="$clang_style" --fallback-style=LLVM "${c_files[@]}"
+    git add -- "${c_files[@]}"
+fi

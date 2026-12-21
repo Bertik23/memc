@@ -1,3 +1,5 @@
--I/usr/include
 -Imemc-alloc/include
 -Imemc-lldb/cpp
+-Itarget/cxxbridge
+-Wall
+-Wextra

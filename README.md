@@ -38,3 +38,11 @@ cargo run -- --sample
 # Launch an arbitrary target binary (with optional LD_PRELOAD)
 cargo run -- [--preload /path/to/lib.so] /path/to/binary [args...]
 ```
+
+## Git Pre-Commit Formatting Hook
+
+A pre-commit hook in `.githooks/pre-commit` automatically formats staged Rust (`rustfmt --edition 2024`) and C/C++ (`clang-format`) files before each commit. Enable it in a fresh clone with:
+
+```bash
+git config --local core.hooksPath .githooks
+```
