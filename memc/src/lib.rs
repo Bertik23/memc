@@ -1,6 +1,7 @@
-pub mod protocol;
+pub mod convert;
 
 pub use memc_lldb;
+pub use memc_protocol as protocol;
 
 /// Absolute path to the compiled `libmemc_alloc.so` LD_PRELOAD stub.
 pub const ALLOC_LIB_PATH: &str = env!("MEMC_ALLOC_LIB");

@@ -1,4 +1,5 @@
 /target
+/memc-web/dist
 **/*.rs.bk
 *.swp
 *.swo

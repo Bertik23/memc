@@ -1,0 +1,15 @@
+[build]
+target = "index.html"
+dist = "dist"
+
+[serve]
+addresses = ["127.0.0.1"]
+port = 8080
+open = false
+
+[[proxy]]
+backend = "http://127.0.0.1:9001/api"
+
+[[proxy]]
+backend = "ws://127.0.0.1:9001/ws"
+ws = true

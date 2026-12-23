@@ -4,8 +4,10 @@ C/C++ memory visualizer backend built on top of `liblldb` (Rust + thin C++20 `cx
 
 ## Layout
 
-- `memc/` — Main Rust crate (CLI driver, library root, build integration for C targets, integration tests & C test fixture).
+- `memc/` — Main Rust crate (JSON-RPC backend, `memc-client` CLI REPL, `memc-ws` WebSocket bridge, build integration for C targets, and integration tests).
 - `memc-lldb/` — Isolated LLDB communication crate (safe Rust wrapper over a thin C++20 `cxx` bridge to `liblldb`).
+- `memc-protocol/` — Shared JSON-RPC wire types (compiled for both native Linux and `wasm32`).
+- `memc-web/` — Leptos (Rust/WASM + Trunk) web frontend boilerplate.
 - `memc-alloc/` — C shared library stub (`libmemc_alloc.so`) built for `LD_PRELOAD` `malloc` interposition.
 
 ## Prerequisites
@@ -37,6 +39,20 @@ cargo run -- --sample
 
 # Launch an arbitrary target binary (with optional LD_PRELOAD)
 cargo run -- [--preload /path/to/lib.so] /path/to/binary [args...]
+```
+
+## Web Frontend (Leptos + Trunk)
+
+Start the WebSocket bridge in terminal 1 (spawns `memc` per client on `127.0.0.1:9001`):
+
+```bash
+cargo build && cargo run --bin memc-ws
+```
+
+Start the Leptos dev server in terminal 2 (`127.0.0.1:8080`, proxies `/ws` and `/api` to `memc-ws`):
+
+```bash
+cd memc-web && trunk serve
 ```
 
 ## Git Pre-Commit Formatting Hook

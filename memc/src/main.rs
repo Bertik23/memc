@@ -133,7 +133,9 @@ fn run() -> Result<(), String> {
                     Snapshot { .. } => outcome
                         .memory_snapshot()
                         .map(|snapshot| protocol::ResponseData::Snapshot {
-                            snapshot: snapshot.into(),
+                            snapshot: memc::convert::snapshot_to_protocol(
+                                snapshot,
+                            ),
                         })
                         .map_err(|err| err.to_string()),
                     ReadMemory { address, size } => outcome

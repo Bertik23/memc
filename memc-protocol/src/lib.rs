@@ -1,22 +1,10 @@
-//! JSON-RPC wire protocol (NDJSON: one JSON object per line over stdin/stdout).
+//! JSON-RPC wire protocol (NDJSON: one JSON object per line over stdin/stdout or WebSocket).
 //!
 //! - Frontend -> Backend: [`Request`] (`{"id": 1, "cmd": "...", ...}`)
 //! - Backend -> Frontend: [`ServerMessage`]
 //!   - [`ServerMessage::Response`] echoing the request `id`
 //!   - [`ServerMessage::Event`] for unsolicited pushes (`ready`, `stopped`, `exited`, `output`)
-//!
-//! Example session:
-//! ```json
-//! <- {"kind":"event","event":"ready","memc_version":"0.1.0","lldb_version":"lldb version 23.1.7"}
-//! -> {"id":1,"cmd":"launch","executable":"/path/to/bin","args":[],"preload":"/path/to/libmemc_alloc.so","breakpoints":[{"file":"linked_list.c","line":27}]}
-//! <- {"kind":"response","id":1,"ok":true,"data":{"type":"launched","pid":12345}}
-//! <- {"kind":"event","event":"stopped","pid":12345,"reason":{"type":"breakpoint","id":1},"function":"inspect_list","file":"linked_list.c","line":27,"pc":"0x555555555210"}
-//! -> {"id":2,"cmd":"snapshot"}
-//! <- {"kind":"response","id":2,"ok":true,"data":{"type":"snapshot","snapshot":{...}}}
-//! -> {"id":3,"cmd":"continue"}
-//! <- {"kind":"response","id":3,"ok":true,"data":{"type":"ack"}}
-//! <- {"kind":"event","event":"exited","pid":12345,"exit_status":0}
-//! ```
+//!   - [`ServerMessage::Error`] for transport/parse errors without a request `id`
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -112,7 +100,6 @@ pub enum Command {
     },
     Kill,
     Shutdown,
-
     GetSourceLocation,
 }
 
@@ -171,7 +158,6 @@ pub enum ServerMessage {
         #[serde(flatten)]
         event: Event,
     },
-
     Error {
         message: String,
     },
@@ -209,7 +195,6 @@ pub enum ResponseData {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
 pub struct SourceLocation {
     pub file: String,
     pub line: u32,
@@ -336,100 +321,12 @@ pub struct HeapBlock {
     pub data: Vec<u8>,
 }
 
-impl From<memc_lldb::memory::Value> for Value {
-    fn from(val: memc_lldb::memory::Value) -> Self {
-        match val {
-            memc_lldb::memory::Value::Primitive(value) => {
-                Self::Primitive { value }
-            }
-            memc_lldb::memory::Value::Pointer {
-                target,
-                pointee_type,
-            } => Self::Pointer {
-                target: Address(target),
-                pointee_type,
-            },
-            memc_lldb::memory::Value::Struct { fields } => Self::Struct {
-                fields: fields.into_iter().map(Into::into).collect(),
-            },
-            memc_lldb::memory::Value::Array { elements } => Self::Array {
-                elements: elements.into_iter().map(Into::into).collect(),
-            },
-            memc_lldb::memory::Value::Raw(bytes) => Self::Raw { bytes },
-        }
-    }
-}
-
-impl From<memc_lldb::memory::Variable> for Variable {
-    fn from(var: memc_lldb::memory::Variable) -> Self {
-        let address = (var.address != u64::MAX).then_some(Address(var.address));
-        Self {
-            name: var.name,
-            type_name: None,
-            address,
-            size: var.size,
-            value: var.value.into(),
-        }
-    }
-}
-
-impl From<memc_lldb::memory::StackFrame> for StackFrame {
-    fn from(frame: memc_lldb::memory::StackFrame) -> Self {
-        Self {
-            function: frame.function,
-            file: frame.file,
-            line: frame.line,
-            sp: Address(frame.sp),
-            fp: Address(frame.fp),
-            pc: Address(frame.pc),
-            variables: frame.variables.into_iter().map(Into::into).collect(),
-        }
-    }
-}
-
-impl From<memc_lldb::memory::MemorySnapshot> for MemorySnapshot {
-    fn from(snap: memc_lldb::memory::MemorySnapshot) -> Self {
-        let frames = snap.frames.into_iter().map(Into::into).collect();
-        let mut heap: BTreeMap<Address, HeapBlock> = snap
-            .heap
-            .into_iter()
-            .map(|(addr, block)| {
-                let address = Address(addr);
-                (
-                    address,
-                    HeapBlock {
-                        address,
-                        size: block.size,
-                        status: AllocStatus::Unknown,
-                        type_name: None,
-                        value: None,
-                        data: block.data,
-                    },
-                )
-            })
-            .collect();
-
-        // Pointees currently collected into `snap.globals` are dereferenced heap objects.
-        for pointee in snap.globals {
-            let address = Address(pointee.address);
-            let block = HeapBlock {
-                address,
-                size: pointee.size,
-                status: AllocStatus::Unknown,
-                type_name: None,
-                value: Some(pointee.value.into()),
-                data: Vec::new(),
-            };
-            heap.insert(address, block);
-        }
-
-        Self {
-            frames,
-            globals: Vec::new(),
-            heap,
-            truncated: false,
-        }
-    }
+/// Optional sample binary paths exposed by `memc-ws` (`GET /api/targets`) for quick testing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SampleTargets {
+    pub sample: String,
+    pub linked_list: String,
+    pub alloc_lib: String,
 }
 
 #[cfg(test)]
