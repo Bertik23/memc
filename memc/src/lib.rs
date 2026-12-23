@@ -1,3 +1,5 @@
+pub mod protocol;
+
 pub use memc_lldb;
 
 /// Absolute path to the compiled `libmemc_alloc.so` LD_PRELOAD stub.
