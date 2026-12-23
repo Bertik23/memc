@@ -37,6 +37,11 @@ pub(crate) mod ffi {
         pub pointees: Vec<RawVariable>,
     }
 
+    pub(crate) struct SourceLocation {
+        pub file: String,
+        pub line: u32,
+    }
+
     unsafe extern "C++" {
         include!("lldb_bridge.hpp");
 
@@ -54,6 +59,24 @@ pub(crate) mod ffi {
 
         fn pid(self: &DebuggingProcess) -> u64;
         fn exit_status(self: &DebuggingProcess) -> i32;
+
+        fn step_over(self: Pin<&mut DebuggingProcess>) -> Result<()>;
+        fn step_into(self: Pin<&mut DebuggingProcess>) -> Result<()>;
+        fn step_out(self: Pin<&mut DebuggingProcess>) -> Result<()>;
+        fn cont(self: Pin<&mut DebuggingProcess>) -> Result<()>;
+        fn set_breakpoint(
+            self: Pin<&mut DebuggingProcess>,
+            file: &str,
+            line: u32,
+        ) -> Result<()>;
+
+        fn remove_breakpoint(
+            self: Pin<&mut DebuggingProcess>,
+            file: &str,
+            line: u32,
+        ) -> Result<()>;
+
+        fn current_location(self: &DebuggingProcess) -> Result<SourceLocation>;
 
         fn read_memory(
             self: &DebuggingProcess,

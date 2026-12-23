@@ -84,6 +84,45 @@ impl DebuggingProcess {
         self.inner.exit_status()
     }
 
+    pub fn cont(&mut self) -> Result<(), LldbError> {
+        self.inner.pin_mut().cont()?;
+        Ok(())
+    }
+
+    pub fn step_over(&mut self) -> Result<(), LldbError> {
+        self.inner.pin_mut().step_over()?;
+        Ok(())
+    }
+
+    pub fn step_into(&mut self) -> Result<(), LldbError> {
+        self.inner.pin_mut().step_into()?;
+        Ok(())
+    }
+
+    pub fn step_out(&mut self) -> Result<(), LldbError> {
+        self.inner.pin_mut().step_out()?;
+        Ok(())
+    }
+
+    pub fn set_breakpoint(
+        &mut self,
+        file: &str,
+        line: u32,
+    ) -> Result<(), LldbError> {
+        self.inner.pin_mut().set_breakpoint(file, line)?;
+        Ok(())
+    }
+
+    pub fn current_location(
+        &self,
+    ) -> Result<Option<ffi::SourceLocation>, LldbError> {
+        let loc = self.inner.current_location()?;
+        if loc.file.is_empty() && loc.line == 0 {
+            Ok(None)
+        } else {
+            Ok(Some(loc))
+        }
+    }
     pub fn read_memory(
         &self,
         address: u64,

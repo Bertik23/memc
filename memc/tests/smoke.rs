@@ -26,11 +26,14 @@ fn launches_sample_target_with_preload() {
     let options =
         LaunchOptions::new(SAMPLE_TARGET_PATH).with_ld_preload(ALLOC_LIB_PATH);
 
-    let process = debugger
+    let mut process = debugger
         .launch(&options)
         .expect("failed to launch sample_target under LLDB");
 
     assert!(process.pid() > 0, "expected valid inferior PID");
+    process
+        .cont()
+        .expect("failed to continue sample_target from main");
     assert_eq!(process.exit_status(), 0, "expected sample_target to exit 0");
 }
 
@@ -41,9 +44,23 @@ fn snapshots_linked_list_at_breakpoint() {
     let options = LaunchOptions::new(LINKED_LIST_TARGET_PATH)
         .with_ld_preload(ALLOC_LIB_PATH);
 
-    let process = debugger
+    let mut process = debugger
         .launch(&options)
         .expect("failed to launch linked_list_target under LLDB");
+
+    process
+        .set_breakpoint("linked_list.c", 27)
+        .expect("failed to set breakpoint at linked_list.c:27");
+    process
+        .cont()
+        .expect("failed to continue to linked_list.c:27");
+
+    let loc = process
+        .current_location()
+        .expect("failed to query current location")
+        .expect("expected valid source location at breakpoint");
+    assert_eq!(loc.file, "linked_list.c");
+    assert_eq!(loc.line, 27);
 
     let snapshot = process
         .memory_snapshot()

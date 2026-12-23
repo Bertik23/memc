@@ -12,6 +12,7 @@ namespace memc {
 struct LaunchResult;
 struct RawFrame;
 struct RawMemorySnapshot;
+struct SourceLocation;
 
 class DebuggingProcess {
   public:
@@ -25,6 +26,15 @@ class DebuggingProcess {
 
     uint64_t pid() const { return process_.GetProcessID(); }
     int32_t exit_status() const { return process_.GetExitStatus(); }
+
+    void step_over();
+    void step_into();
+    void step_out();
+    void cont();
+    void set_breakpoint(rust::Str file, uint32_t line);
+    void remove_breakpoint(rust::Str file, uint32_t line);
+
+    SourceLocation current_location() const;
 
     rust::Vec<uint8_t> read_memory(uint64_t address, size_t size) const;
     rust::Vec<RawFrame> stack_frames() const;

@@ -165,7 +165,7 @@ DebugSession::launch(rust::Str exe_path, rust::Slice<const rust::String> args,
         launch_info.SetEnvironmentEntries(envp, /*append=*/true);
     }
 
-    target.BreakpointCreateByLocation("linked_list.c", 27);
+    target.BreakpointCreateByName("main", /*module_name=*/nullptr);
 
     lldb::SBProcess process = target.Launch(launch_info, err);
     if (err.Fail() || !process.IsValid()) {
@@ -173,9 +173,6 @@ DebugSession::launch(rust::Str exe_path, rust::Slice<const rust::String> args,
         throw std::runtime_error("failed to launch '" + exe
                                  + "': " + error_message(err, "unknown error"));
     }
-
-    const uint64_t pid = static_cast<uint64_t>(process.GetProcessID());
-    printf("Launched process '%s' with PID %llu\n", exe.c_str(), pid);
 
     return std::make_unique<DebuggingProcess>(debugger_, target, process);
 }
@@ -189,6 +186,92 @@ DebuggingProcess::~DebuggingProcess() {
     }
     const int32_t exit_status = process_.GetExitStatus();
     debugger_.DeleteTarget(target_);
+}
+
+void DebuggingProcess::step_over() {
+    lldb::SBThread thread = process_.GetSelectedThread();
+    if (!thread.IsValid()) {
+        throw std::runtime_error("failed to step over: no selected thread");
+    }
+    lldb::SBError err;
+    thread.StepOver(lldb::eOnlyDuringStepping, err);
+    if (err.Fail()) {
+        throw std::runtime_error("failed to step over: "
+                                 + error_message(err, "unknown error"));
+    }
+}
+
+void DebuggingProcess::step_into() {
+    lldb::SBThread thread = process_.GetSelectedThread();
+    if (!thread.IsValid()) {
+        throw std::runtime_error("failed to step into: no selected thread");
+    }
+    lldb::SBError err;
+    thread.StepInto(nullptr, LLDB_INVALID_LINE_NUMBER, err);
+    if (err.Fail()) {
+        throw std::runtime_error("failed to step into: "
+                                 + error_message(err, "unknown error"));
+    }
+}
+
+void DebuggingProcess::step_out() {
+    lldb::SBThread thread = process_.GetSelectedThread();
+    if (!thread.IsValid()) {
+        throw std::runtime_error("failed to step out: no selected thread");
+    }
+    lldb::SBError err;
+    thread.StepOut(err);
+    if (err.Fail()) {
+        throw std::runtime_error("failed to step out: "
+                                 + error_message(err, "unknown error"));
+    }
+}
+
+void DebuggingProcess::cont() {
+    lldb::SBError err = process_.Continue();
+    if (err.Fail()) {
+        throw std::runtime_error("failed to continue: "
+                                 + error_message(err, "unknown error"));
+    }
+}
+
+void DebuggingProcess::set_breakpoint(rust::Str file, uint32_t line) {
+    std::string filename(file.data(), file.size());
+    lldb::SBBreakpoint bp
+        = target_.BreakpointCreateByLocation(filename.c_str(), line);
+    if (!bp.IsValid()) {
+        throw std::runtime_error("failed to set breakpoint at " + filename + ":"
+                                 + std::to_string(line));
+    }
+}
+
+void DebuggingProcess::remove_breakpoint(rust::Str file, uint32_t line) {
+    // TODO: LLDB does not provide a direct way to remove a breakpoint by file
+    // and line.
+    throw std::runtime_error(
+        "removing breakpoints by file and line is not implemented yet");
+}
+
+SourceLocation DebuggingProcess::current_location() const {
+    lldb::SBThread thread = process_.GetSelectedThread();
+    if (!thread.IsValid()) {
+        throw std::runtime_error("failed to get current location: no selected "
+                                 "thread");
+    }
+    lldb::SBFrame frame = thread.GetFrameAtIndex(0);
+    if (!frame.IsValid()) {
+        throw std::runtime_error("failed to get current location: no frame at "
+                                 "index 0");
+    }
+    lldb::SBLineEntry le = frame.GetLineEntry();
+    if (!le.IsValid()) {
+        throw std::runtime_error(
+            "failed to get current location: invalid line entry");
+    }
+    SourceLocation loc;
+    loc.file = to_rust_string(le.GetFileSpec().GetFilename());
+    loc.line = le.GetLine();
+    return loc;
 }
 
 rust::Vec<uint8_t> DebuggingProcess::read_memory(uint64_t address,
