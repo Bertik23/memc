@@ -30,6 +30,18 @@ rust::String to_rust_string(const char *s) {
     return rust::String(s != nullptr ? s : "");
 }
 
+rust::String file_spec_path(const lldb::SBFileSpec &fs) {
+    if (!fs.IsValid()) {
+        return rust::String("");
+    }
+    char buf[4096];
+    uint32_t len = fs.GetPath(buf, sizeof(buf));
+    if (len == 0) {
+        return rust::String("");
+    }
+    return rust::String(buf, std::min<size_t>(len, sizeof(buf) - 1));
+}
+
 RawVariable to_raw_variable(lldb::SBValue &var,
                             std::unordered_set<uint64_t> &visited,
                             std::queue<lldb::SBValue> &worklist) {
@@ -122,6 +134,11 @@ DebugSession::DebugSession() {
         throw std::runtime_error("failed to create lldb::SBDebugger");
     }
     debugger_.SetAsync(false);
+    // Avoid network stalls querying Arch/distro debuginfod servers for libc/ld
+    // symbols on every target launch.
+    lldb::SBCommandReturnObject cmd_res;
+    debugger_.GetCommandInterpreter().HandleCommand(
+        "settings clear plugin.symbol-locator.debuginfod.server-urls", cmd_res);
 }
 
 DebugSession::~DebugSession() {
@@ -269,7 +286,7 @@ SourceLocation DebuggingProcess::current_location() const {
             "failed to get current location: invalid line entry");
     }
     SourceLocation loc;
-    loc.file = to_rust_string(le.GetFileSpec().GetFilename());
+    loc.file = file_spec_path(le.GetFileSpec());
     loc.line = le.GetLine();
     return loc;
 }
@@ -320,7 +337,7 @@ DebuggingProcess::stack_frames(std::unordered_set<uint64_t> &visited,
         raw_frame.function = to_rust_string(frame.GetFunctionName());
         lldb::SBLineEntry le = frame.GetLineEntry();
         if (le.IsValid()) {
-            raw_frame.file = to_rust_string(le.GetFileSpec().GetFilename());
+            raw_frame.file = file_spec_path(le.GetFileSpec());
             raw_frame.line = le.GetLine();
         } else {
             raw_frame.line = 0;

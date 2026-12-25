@@ -88,6 +88,7 @@ pub fn snapshot_to_protocol(
             value: Some(value_to_protocol(pointee.value)),
             data: Vec::new(),
         };
+        // TODO: This is bulshit, that AI wrote, need to fix
         heap.insert(address, block);
     }
 

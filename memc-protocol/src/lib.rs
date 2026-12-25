@@ -101,6 +101,9 @@ pub enum Command {
     Kill,
     Shutdown,
     GetSourceLocation,
+    ReadSource {
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,6 +195,7 @@ pub enum ResponseData {
     Snapshot { snapshot: MemorySnapshot },
     Memory { address: Address, bytes: Vec<u8> },
     SourceLocation { location: Option<SourceLocation> },
+    SourceCode { path: String, content: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

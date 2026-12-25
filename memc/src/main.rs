@@ -60,6 +60,12 @@ fn run() -> Result<(), String> {
         }
     }
 
+    // Pre-warm LLDB on a background thread so SBDebugger::Initialize() finishes
+    // while the server is idle instead of blocking the first Launch request.
+    let init_handle = std::thread::spawn(|| {
+        let _ = memc_lldb::lldb_version();
+    });
+
     let input = &mut std::io::stdin().lock();
     let server = jrpc::command_stream(input);
 
@@ -109,6 +115,12 @@ fn run() -> Result<(), String> {
                 );
                 break;
             }
+            ReadSource { path } => match std::fs::read_to_string(&path) {
+                Ok(content) => {
+                    Ok(protocol::ResponseData::SourceCode { path, content })
+                }
+                Err(err) => Err(format!("failed to read '{path}': {err}")),
+            },
             command => match &mut state {
                 State::Started => Err(format!(
                     "cannot execute command {command:?} before launch"
@@ -158,6 +170,19 @@ fn run() -> Result<(), String> {
                         state = State::Started;
                         Ok(protocol::ResponseData::Ack)
                     }
+                    SetBreakpoint { spec } => match spec {
+                        protocol::BreakpointSpec::Location { file, line } => {
+                            outcome
+                                .set_breakpoint(&file, line)
+                                .map(|()| protocol::ResponseData::Ack)
+                                .map_err(|err| err.to_string())
+                        }
+                        protocol::BreakpointSpec::Symbol { symbol } => Err(
+                            format!(
+                                "symbol breakpoints not implemented yet: {symbol}"
+                            ),
+                        ),
+                    },
                     command => Err(format!("not implemented: {command:?}")),
                 },
             },
@@ -175,6 +200,7 @@ fn run() -> Result<(), String> {
     //     outcome.pid(),
     //     outcome.exit_status()
     // );
+    let _ = init_handle.join();
     Ok(())
 }
 

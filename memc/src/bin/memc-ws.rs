@@ -1,8 +1,8 @@
 use std::env;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
@@ -11,12 +11,135 @@ use axum::routing::get;
 use axum::{Json, Router};
 use memc::protocol::SampleTargets;
 use memc::{ALLOC_LIB_PATH, LINKED_LIST_TARGET_PATH, SAMPLE_TARGET_PATH};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::TcpListener;
-use tokio::process::Command;
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+
+const RESET_REQUEST_ID: u64 = u64::MAX;
+
+struct BackendProcess {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: Lines<BufReader<ChildStdout>>,
+    stderr_task: tokio::task::JoinHandle<()>,
+}
+
+impl BackendProcess {
+    fn spawn(backend_cmd: &Path) -> std::io::Result<Self> {
+        let mut child = Command::new(backend_cmd)
+            .env_remove("DEBUGINFOD_URLS")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+
+        let stdin = child.stdin.take().ok_or_else(|| {
+            std::io::Error::other("failed to capture backend stdin")
+        })?;
+        let stdout = child.stdout.take().ok_or_else(|| {
+            std::io::Error::other("failed to capture backend stdout")
+        })?;
+        let stderr = child.stderr.take().ok_or_else(|| {
+            std::io::Error::other("failed to capture backend stderr")
+        })?;
+
+        let stderr_task = tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                eprintln!("[memc stderr] {line}");
+            }
+        });
+
+        Ok(Self {
+            child,
+            stdin,
+            stdout: BufReader::new(stdout).lines(),
+            stderr_task,
+        })
+    }
+
+    fn is_alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// Kill any active inferior and drain stdout back to a clean idle state so
+    /// this warm `memc` process can be reused by the next WebSocket client.
+    async fn reset(&mut self) -> bool {
+        if !self.is_alive() {
+            return false;
+        }
+        let req = format!("{{\"id\":{RESET_REQUEST_ID},\"cmd\":\"kill\"}}\n");
+        if self.stdin.write_all(req.as_bytes()).await.is_err()
+            || self.stdin.flush().await.is_err()
+        {
+            return false;
+        }
+        let marker = format!("\"id\":{RESET_REQUEST_ID}");
+        while let Ok(Some(line)) = self.stdout.next_line().await {
+            if line.contains(&marker) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+impl Drop for BackendProcess {
+    fn drop(&mut self) {
+        self.stderr_task.abort();
+    }
+}
 
 struct AppState {
     backend_cmd: PathBuf,
+    warm_backend: Mutex<Option<BackendProcess>>,
+}
+
+impl AppState {
+    fn prewarm(&self) {
+        let needs_spawn = self
+            .warm_backend
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none();
+        if !needs_spawn {
+            return;
+        }
+        match BackendProcess::spawn(&self.backend_cmd) {
+            Ok(backend) => {
+                let mut slot =
+                    self.warm_backend.lock().unwrap_or_else(|e| e.into_inner());
+                if slot.is_none() {
+                    *slot = Some(backend);
+                }
+            }
+            Err(err) => {
+                eprintln!("[memc-ws] failed to pre-warm backend: {err}");
+            }
+        }
+    }
+
+    fn take_or_spawn_backend(&self) -> std::io::Result<(BackendProcess, bool)> {
+        if let Some(mut backend) = self
+            .warm_backend
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            && backend.is_alive()
+        {
+            return Ok((backend, true));
+        }
+        Ok((BackendProcess::spawn(&self.backend_cmd)?, false))
+    }
+
+    fn return_warm_backend(&self, backend: BackendProcess) {
+        let mut slot =
+            self.warm_backend.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            *slot = Some(backend);
+        }
+    }
 }
 
 fn default_backend_path() -> PathBuf {
@@ -81,48 +204,27 @@ async fn ws_handler(
 }
 
 async fn handle_socket(mut socket: WebSocket, state: Arc<AppState>) {
-    eprintln!(
-        "[memc-ws] client connected, spawning {}",
-        state.backend_cmd.display()
-    );
-
-    let mut child = match Command::new(&state.backend_cmd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-    {
-        Ok(child) => child,
+    let (mut backend, reused) = match state.take_or_spawn_backend() {
+        Ok(pair) => pair,
         Err(err) => {
             eprintln!("[memc-ws] failed to spawn backend: {err}");
             let _ = socket.send(Message::Close(None)).await;
             return;
         }
     };
+    if reused {
+        eprintln!("[memc-ws] client connected (reusing warm backend)");
+    } else {
+        eprintln!(
+            "[memc-ws] client connected (spawning {})",
+            state.backend_cmd.display()
+        );
+    }
 
-    let Some(mut backend_in) = child.stdin.take() else {
-        return;
-    };
-    let Some(backend_out) = child.stdout.take() else {
-        return;
-    };
-    let Some(backend_err) = child.stderr.take() else {
-        return;
-    };
-
-    let stderr_task = tokio::spawn(async move {
-        let mut lines = BufReader::new(backend_err).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            eprintln!("[memc stderr] {line}");
-        }
-    });
-
-    let mut stdout_lines = BufReader::new(backend_out).lines();
-
+    let mut backend_exited = false;
     loop {
         tokio::select! {
-            line_res = stdout_lines.next_line() => {
+            line_res = backend.stdout.next_line() => {
                 match line_res {
                     Ok(Some(line)) => {
                         if line.trim().is_empty() {
@@ -132,16 +234,20 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<AppState>) {
                             break;
                         }
                     }
-                    Ok(None) | Err(_) => break,
+                    Ok(None) | Err(_) => {
+                        backend_exited = true;
+                        break;
+                    }
                 }
             }
             ws_msg = socket.recv() => {
                 match ws_msg {
                     Some(Ok(Message::Text(text))) => {
-                        if backend_in.write_all(text.as_bytes()).await.is_err()
-                            || backend_in.write_all(b"\n").await.is_err()
-                            || backend_in.flush().await.is_err()
+                        if backend.stdin.write_all(text.as_bytes()).await.is_err()
+                            || backend.stdin.write_all(b"\n").await.is_err()
+                            || backend.stdin.flush().await.is_err()
                         {
+                            backend_exited = true;
                             break;
                         }
                     }
@@ -152,10 +258,14 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<AppState>) {
         }
     }
 
-    drop(backend_in);
-    let _ = child.kill().await;
-    stderr_task.abort();
-    eprintln!("[memc-ws] client disconnected");
+    if !backend_exited && backend.reset().await {
+        state.return_warm_backend(backend);
+        eprintln!("[memc-ws] client disconnected (kept warm backend)");
+    } else {
+        drop(backend);
+        state.prewarm();
+        eprintln!("[memc-ws] client disconnected (pre-warming fresh backend)");
+    }
 }
 
 #[tokio::main]
@@ -169,7 +279,12 @@ async fn main() -> ExitCode {
         }
     };
 
-    let state = Arc::new(AppState { backend_cmd });
+    let state = Arc::new(AppState {
+        backend_cmd,
+        warm_backend: Mutex::new(None),
+    });
+    state.prewarm();
+
     let app = Router::new()
         .route("/ws", get(ws_handler))
         .route("/api/targets", get(api_targets))

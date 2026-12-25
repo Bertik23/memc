@@ -254,6 +254,12 @@ fn print_server_message(msg: &ServerMessage) {
                         println!("[resp #{id}] source location: <unknown>");
                     }
                 },
+                ResponseData::SourceCode { path, content } => {
+                    println!(
+                        "[resp #{id}] source '{path}' ({} lines)",
+                        content.lines().count()
+                    );
+                }
             },
         },
         ServerMessage::Event { event } => match event {

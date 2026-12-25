@@ -59,7 +59,11 @@ fn snapshots_linked_list_at_breakpoint() {
         .current_location()
         .expect("failed to query current location")
         .expect("expected valid source location at breakpoint");
-    assert_eq!(loc.file, "linked_list.c");
+    assert!(
+        loc.file.ends_with("linked_list.c"),
+        "expected path ending in linked_list.c, got '{}'",
+        loc.file
+    );
     assert_eq!(loc.line, 27);
 
     let snapshot = process
