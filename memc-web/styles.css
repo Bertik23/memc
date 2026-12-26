@@ -32,6 +32,65 @@ header {
     border-bottom: 1px solid var(--border);
 }
 
+.launch-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.launch-input,
+.args-input {
+    background: var(--panel);
+    color: var(--fg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 6px 10px;
+    font-family: inherit;
+    font-size: 13px;
+}
+
+.launch-input {
+    flex: 2 1 320px;
+}
+
+.args-input {
+    flex: 1 1 160px;
+}
+
+.launch-input:focus,
+.args-input:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+
+.error-banner {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--err);
+    border-radius: 6px;
+    background: rgba(191, 97, 106, 0.12);
+    color: #f3c4c8;
+}
+
+.error-text {
+    margin: 0;
+    font-family: inherit;
+    font-size: 12px;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.error-dismiss {
+    padding: 2px 8px;
+    border-color: var(--err);
+    color: #f3c4c8;
+}
+
 .controls {
     display: flex;
     flex-wrap: wrap;

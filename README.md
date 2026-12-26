@@ -2,6 +2,13 @@
 
 C/C++ memory visualizer backend built on top of `liblldb` (Rust + thin C++20 `cxx` bridge) with an `LD_PRELOAD` `malloc` interposition library stub.
 
+## Demo
+
+![memc demo](demo/memc_demo.gif)
+
+- Full-resolution video: [demo/memc_demo.mp4](demo/memc_demo.mp4)
+- Screenshots: [overview](demo/memc_demo_overview.png) · [hover highlight](demo/memc_demo_hover.png)
+
 ## Layout
 
 - `memc/` — Main Rust crate (JSON-RPC backend, `memc-client` CLI REPL, `memc-ws` WebSocket bridge, build integration for C targets, and integration tests).

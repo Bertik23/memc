@@ -33,37 +33,60 @@ fn App() -> impl IntoView {
     let (breakpoints, set_breakpoints) =
         signal(HashSet::<(String, u32)>::new());
     let (hovered_addr, set_hovered_addr) = signal(None::<Address>);
+    let (target_path, set_target_path) = signal(String::new());
+    let (target_args, set_target_args) = signal(String::new());
+    let (last_error, set_last_error) = signal(None::<String>);
+    let (launched_tick, set_launched_tick) = signal(0u64);
 
-    let transport =
-        Transport::connect_websocket(default_ws_url(), move |msg| {
+    let transport = Transport::connect_websocket(
+        default_ws_url(),
+        move |msg| {
             let formatted = serde_json::to_string_pretty(&msg)
                 .unwrap_or_else(|_| format!("{msg:?}"));
             push_log(format!("<- {formatted}"));
-            if let memc_protocol::ServerMessage::Response { body: resp, .. } =
-                &msg
-                && let memc_protocol::ResponseBody::Ok { data: resp, .. } = resp
-            {
-                match resp {
-                    memc_protocol::ResponseData::Snapshot { snapshot } => {
-                        set_snapshot.set(Some(snapshot.clone()));
+            match &msg {
+                memc_protocol::ServerMessage::Response { body, .. } => {
+                    match body {
+                        memc_protocol::ResponseBody::Ok { data, .. } => {
+                            set_last_error.set(None);
+                            match data {
+                        memc_protocol::ResponseData::Launched { .. } => {
+                            set_launched_tick.update(|n| *n += 1);
+                        }
+                        memc_protocol::ResponseData::Snapshot { snapshot } => {
+                            set_snapshot.set(Some(snapshot.clone()));
+                        }
+                        memc_protocol::ResponseData::SourceLocation { location } => {
+                            set_location.set(location.clone());
+                        }
+                        memc_protocol::ResponseData::SourceCode { path, content } => {
+                            set_sources.update(|map| {
+                                map.insert(path.clone(), content.clone());
+                            });
+                        }
+                        _ => {}
                     }
-                    memc_protocol::ResponseData::SourceLocation {
-                        location,
-                    } => {
-                        set_location.set(location.clone());
+                        }
+                        memc_protocol::ResponseBody::Err { error, .. } => {
+                            set_last_error.set(Some(error.clone()));
+                        }
                     }
-                    memc_protocol::ResponseData::SourceCode {
-                        path,
-                        content,
-                    } => {
-                        set_sources.update(|map| {
-                            map.insert(path.clone(), content.clone());
-                        });
-                    }
-                    _ => {}
                 }
+                memc_protocol::ServerMessage::Error { message } => {
+                    set_last_error.set(Some(message.clone()));
+                }
+                memc_protocol::ServerMessage::Event { .. } => {}
             }
-        });
+        },
+    );
+
+    // After a successful Launch, request initial snapshot and source location.
+    Effect::new(move |_| {
+        if launched_tick.get() > 0 {
+            let _ = transport.send(Command::Snapshot { max_pointees: None });
+            let _ = transport.send(Command::GetSourceLocation);
+        }
+    });
 
     // Auto-fetch source files the first time we stop in a given file path.
     Effect::new(move |_| {
@@ -101,17 +124,48 @@ fn App() -> impl IntoView {
     let is_connected =
         move || matches!(transport.state.get(), ConnectionState::Connected);
 
+    let launch_target = move |executable: String, args: Vec<String>| {
+        let executable = executable.trim().to_string();
+        if executable.is_empty() {
+            set_last_error.set(Some(
+                "Enter a path to a C/C++ source file or executable.".into(),
+            ));
+            return;
+        }
+        set_last_error.set(None);
+        set_snapshot.set(None);
+        set_location.set(None);
+        set_sources.set(HashMap::new());
+        set_breakpoints.set(HashSet::new());
+
+        let preload = targets.get_untracked().map(|t| t.alloc_lib);
+        send_cmd(Command::Launch {
+            executable,
+            args,
+            preload,
+            breakpoints: Vec::new(),
+        });
+    };
+
+    let launch_custom = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        let path = target_path.get_untracked();
+        let args: Vec<String> = target_args
+            .get_untracked()
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        launch_target(path, args);
+    };
+
     let launch_sample = move |_| {
         let Some(t) = targets.get() else {
             push_log("!! sample targets not loaded from /api/targets".into());
             return;
         };
-        send_cmd_with_reload(Command::Launch {
-            executable: t.sample,
-            args: Vec::new(),
-            preload: Some(t.alloc_lib),
-            breakpoints: Vec::new(),
-        });
+        set_target_path.set(t.sample.clone());
+        set_target_args.set(String::new());
+        launch_target(t.sample, Vec::new());
     };
 
     let launch_linked_list = move |_| {
@@ -119,12 +173,9 @@ fn App() -> impl IntoView {
             push_log("!! sample targets not loaded from /api/targets".into());
             return;
         };
-        send_cmd_with_reload(Command::Launch {
-            executable: t.linked_list,
-            args: Vec::new(),
-            preload: Some(t.alloc_lib),
-            breakpoints: Vec::new(),
-        });
+        set_target_path.set(t.linked_list.clone());
+        set_target_args.set(String::new());
+        launch_target(t.linked_list, Vec::new());
     };
 
     view! {
@@ -148,6 +199,46 @@ fn App() -> impl IntoView {
                 }}
             </span>
         </header>
+
+        <form class="launch-bar" on:submit=launch_custom>
+            <input
+                class="launch-input"
+                type="text"
+                placeholder="/path/to/program.c or /path/to/binary"
+                prop:value=move || target_path.get()
+                on:input=move |ev| set_target_path.set(event_target_value(&ev))
+            />
+            <input
+                class="args-input"
+                type="text"
+                placeholder="args (optional)"
+                prop:value=move || target_args.get()
+                on:input=move |ev| set_target_args.set(event_target_value(&ev))
+            />
+            <button
+                type="submit"
+                disabled=move || !is_connected() || target_path.get().trim().is_empty()
+            >
+                "Launch"
+            </button>
+        </form>
+
+        {move || {
+            last_error.get().map(|err| {
+                view! {
+                    <div class="error-banner">
+                        <pre class="error-text">{err}</pre>
+                        <button
+                            class="error-dismiss"
+                            type="button"
+                            on:click=move |_| set_last_error.set(None)
+                        >
+                            "×"
+                        </button>
+                    </div>
+                }
+            })
+        }}
 
         <div class="controls">
             <button

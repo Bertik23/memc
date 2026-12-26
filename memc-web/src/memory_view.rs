@@ -250,9 +250,7 @@ fn ValueView(
     set_hovered_addr: WriteSignal<Option<Address>>,
 ) -> AnyView {
     match value {
-        Value::Primitive { value } => {
-            view! { <span class="val-prim">{value}</span> }.into_any()
-        }
+        Value::Primitive { value } => view! { <span class="val-prim">{value}</span> }.into_any(),
         Value::Pointer {
             target,
             pointee_type,

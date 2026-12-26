@@ -56,24 +56,18 @@ impl Transport {
                     while let Some(item) = ws_read.next().await {
                         match item {
                             Ok(Message::Text(text)) => {
-                                match serde_json::from_str::<ServerMessage>(
-                                    &text,
-                                ) {
+                                match serde_json::from_str::<ServerMessage>(&text) {
                                     Ok(msg) => on_message(msg),
-                                    Err(err) => on_message(
-                                        ServerMessage::Error {
-                                            message: format!(
-                                                "protocol parse error: {err} (raw: {text})"
-                                            ),
-                                        },
-                                    ),
+                                    Err(err) => on_message(ServerMessage::Error {
+                                        message: format!(
+                                            "protocol parse error: {err} (raw: {text})"
+                                        ),
+                                    }),
                                 }
                             }
                             Ok(Message::Bytes(_)) => {}
                             Err(err) => {
-                                set_state.set(ConnectionState::Error(
-                                    err.to_string(),
-                                ));
+                                set_state.set(ConnectionState::Error(err.to_string()));
                                 return;
                             }
                         }

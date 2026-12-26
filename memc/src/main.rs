@@ -17,6 +17,53 @@ fn print_usage() {
     );
 }
 
+fn handle_launch(
+    state: &mut State,
+    executable: &mut String,
+    args: Vec<String>,
+    preload: Option<String>,
+) -> Result<protocol::ResponseData, String> {
+    if let State::Started = state {
+        if executable.ends_with(".c") || executable.ends_with(".cpp") {
+            // Compile the source file to an executable in a temporary directory
+            let tempdir = std::env::temp_dir();
+            let outpath = tempdir.join(format!(
+                "memc_temp_{}_executable",
+                executable.replace("/", "_")
+            ));
+            let compiler = if executable.ends_with(".c") {
+                "gcc"
+            } else {
+                "g++"
+            };
+            let compile_output = std::process::Command::new(compiler)
+                .arg(&executable)
+                .arg("-o")
+                .arg(&outpath)
+                .arg("-g")
+                .arg("-O0")
+                .output()
+                .map_err(|err| format!("failed to execute compiler: {err}"))?;
+            if !compile_output.status.success() {
+                let stderr = String::from_utf8_lossy(&compile_output.stderr);
+                return Err(format!("compilation failed:\n{}", stderr));
+            }
+            *executable = outpath.to_string_lossy().to_string();
+        }
+        let mut options = LaunchOptions::new(&executable).with_args(args);
+        if let Some(preload) = preload {
+            options = options.with_ld_preload(PathBuf::from(preload));
+        }
+        let mut debugger = Debugger::new().map_err(|err| err.to_string())?;
+        let out = debugger.launch(&options).map_err(|err| err.to_string())?;
+        let pid = out.pid();
+        *state = State::Launched(out, debugger);
+        Ok(protocol::ResponseData::Launched { pid })
+    } else {
+        Err("process already launched".to_string())
+    }
+}
+
 enum State {
     Started,
     Launched(memc_lldb::DebuggingProcess, Debugger),
@@ -83,30 +130,11 @@ fn run() -> Result<(), String> {
         let response: Result<protocol::ResponseData, String> = match request.cmd
         {
             Launch {
-                executable,
+                mut executable,
                 args,
                 preload,
                 ..
-            } => {
-                if let State::Started = state {
-                    let mut options =
-                        LaunchOptions::new(executable).with_args(args);
-                    if let Some(preload) = preload {
-                        options =
-                            options.with_ld_preload(PathBuf::from(preload));
-                    }
-                    let mut debugger =
-                        Debugger::new().map_err(|err| err.to_string())?;
-                    let out = debugger
-                        .launch(&options)
-                        .map_err(|err| err.to_string())?;
-                    let pid = out.pid();
-                    state = State::Launched(out, debugger);
-                    Ok(protocol::ResponseData::Launched { pid })
-                } else {
-                    Err("process already launched".to_string())
-                }
-            }
+            } => handle_launch(&mut state, &mut executable, args, preload),
             Shutdown => {
                 let _ = jrpc::send_ok_response(
                     &mut out,
