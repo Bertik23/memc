@@ -62,3 +62,13 @@ A pre-commit hook in `.githooks/pre-commit` automatically formats staged Rust (`
 ```bash
 git config --local core.hooksPath .githooks
 ```
+
+## AI Usage Disclosure
+
+An AI coding assistant (Google Antigravity) was used during the initial prototyping phase of this repository (commits `70b3944` through `cad4438`). Its role was:
+
+- **Scaffolding & tooling:** initial workspace structure, `cxx` FFI boilerplate, build scripts, `clangd`/formatting configuration, and the git pre-commit hook.
+- **Plumbing & UI boilerplate:** the `memc-protocol` wire types, `memc-client` test REPL, `memc-ws` WebSocket bridge, test fixtures, and initial Leptos web UI views/styling (`memc-web`).
+- **Reference & debugging:** looking up LLDB APIs, troubleshooting build/FFI/WASM issues, and profiling LLDB startup performance.
+
+Architecture decisions, core LLDB/backend logic, and custom algorithms (such as the orthogonal pointer-arrow routing) were driven and written by the author.
